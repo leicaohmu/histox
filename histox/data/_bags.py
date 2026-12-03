@@ -34,7 +34,7 @@ from torch.utils.data import Dataset
 if TYPE_CHECKING:
     from histox.cohort import Cohort
 
-__all__ = ['BagDataset', 'collate_bags']
+__all__ = ['BagDataset', 'collate_bags']  # see also _tiles
 
 
 class BagDataset(Dataset):
@@ -268,27 +268,37 @@ def _encode_targets(values: List[Any], target_type: str,
 def collate_bags(batch: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Batch bag items of different lengths, for a ``DataLoader``.
 
-    Bags are padded with zeros to the longest bag in the batch.
+    Works for bags of features (:class:`BagDataset`) and bags of tile images
+    (:class:`TileBagDataset`). Bags are padded with zeros to the longest bag
+    in the batch.
 
     Returns:
-        dict: ``features`` ``(B, N_max, F)``; ``mask`` ``(B, N_max)``, True for
-        real tiles; ``lens`` ``(B,)`` int64, the number of real tiles, for
-        models that take lengths; ``coords`` ``(B, N_max, 2)`` padded with -1,
-        or None if any bag lacks coordinates; ``target`` stacked, if present;
-        other keys as lists.
+        dict: ``features`` ``(B, N_max, F)`` and/or ``image``
+        ``(B, N_max, C, H, W)``; ``mask`` ``(B, N_max)``, True for real tiles;
+        ``lens`` ``(B,)`` int64, the number of real tiles, for models that
+        take lengths; ``coords`` ``(B, N_max, 2)`` padded with -1, or None if
+        any bag lacks coordinates; ``target`` stacked, if present; other keys
+        as lists.
     """
     if not batch:
         raise ValueError("Cannot collate an empty batch")
-    lens = torch.tensor([b['features'].shape[0] for b in batch], dtype=torch.int64)
+    keys = [k for k in ('features', 'image') if k in batch[0]]
+    if not keys:
+        raise ValueError("Bag items need a 'features' or 'image' entry")
+    lens = torch.tensor([b[keys[0]].shape[0] for b in batch], dtype=torch.int64)
     n_max = int(lens.max())
-    first = batch[0]['features']
-    features = first.new_zeros((len(batch), n_max, first.shape[1]))
     mask = torch.zeros((len(batch), n_max), dtype=torch.bool)
-    for i, b in enumerate(batch):
-        n = b['features'].shape[0]
-        features[i, :n] = b['features']
+    out: Dict[str, Any] = {}
+    for key in keys:
+        first = batch[0][key]
+        padded = first.new_zeros((len(batch), n_max) + tuple(first.shape[1:]))
+        for i, b in enumerate(batch):
+            padded[i, :b[key].shape[0]] = b[key]
+        out[key] = padded
+    for i, n in enumerate(lens.tolist()):
         mask[i, :n] = True
-    out: Dict[str, Any] = {'features': features, 'mask': mask, 'lens': lens}
+    out['mask'] = mask
+    out['lens'] = lens
     if all(b.get('coords') is not None for b in batch):
         coords = torch.full((len(batch), n_max, 2), -1, dtype=torch.int64)
         for i, b in enumerate(batch):
