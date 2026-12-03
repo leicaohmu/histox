@@ -551,3 +551,6 @@ Model and loss
 
 .. autoclass:: CoxPHLoss
    :members:
+   :no-index:
+
+   Defined in :class:`histox.nn.CoxPHLoss`; also importable from here.

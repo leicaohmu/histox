@@ -35,6 +35,28 @@ New features
   converts trained ``Attention_MIL`` and ``TransMIL`` models, with identical
   outputs. :func:`histox.mil.train_mil` does not train ``Aggregator`` models
   yet; train them with a PyTorch loop (see :doc:`mil`).
+- :class:`histox.nn.TileEncoder`, the base class for tile feature extractors,
+  and :func:`histox.features.extract`, which runs one over a slide or a
+  TFRecord and returns a :class:`histox.Bag` with tile coordinates. Built-in
+  extractors provide a ``TileEncoder`` through their new ``encoder`` property,
+  with identical features.
+- :class:`~histox.nn.MaskedMeanPool`, :class:`~histox.nn.MaskedMaxPool`,
+  :class:`~histox.nn.GatedAttentionPool`, and :class:`~histox.nn.CoxPHLoss` in
+  :mod:`histox.nn`. ``CoxPHLoss`` is still importable from
+  ``histox.mil.models.ps3``.
+
+Changes in behavior
+*******************
+
+- ``BaseFeatureExtractor``'s ``backend`` argument defaults to ``'torch'``.
+  Passing ``'tensorflow'`` emits :class:`histox.HistoXDeprecationWarning`.
+
+Bug fixes
+*********
+
+- Extracting features from a TFRecord failed for extractors that return a
+  list of outputs, such as ``resnet50_imagenet`` and other ImageNet layer
+  extractors.
 
 0.3.0
 -----

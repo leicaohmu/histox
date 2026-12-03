@@ -196,6 +196,7 @@ NAV = [
                 ('model', 'histox.model'),
                 ('model_card', 'Model cards'),
                 ('nn', 'histox.nn'),
+                ('features_api', 'histox.features'),
                 ('models', 'histox.models'),
                 ('model_torch', 'histox.model.torch'),
                 ('mil_module', 'histox.mil'),

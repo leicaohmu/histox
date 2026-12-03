@@ -310,8 +310,11 @@ class TorchFeatureExtractor(BaseFeatureExtractor):
             batch_size=batch_size,
             num_workers=num_workers
         )
+        from histox.nn._encoder import _flatten_outputs
         for batch in tqdm(tfr_dl, desc="Generating...", disable=not show_progress):
-            features = self(hx.io.torch.whc_to_cwh(batch['image_raw']))
+            # Extractors that return a list (one tensor per layer or head)
+            # are concatenated, as for slides.
+            features = _flatten_outputs(self(hx.io.torch.whc_to_cwh(batch['image_raw'])))
             locations = torch.stack([batch['loc_x'], batch['loc_y']], dim=1)
             yield features, locations
 

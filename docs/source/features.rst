@@ -314,6 +314,24 @@ Custom Extractors
 
 HistoX also provides an API for integrating your own custom, pretrained feature extractor. See :ref:`custom_extractors` for additional information.
 
+One slide at a time
+*******************
+
+:func:`histox.features.extract` computes features for one slide or one TFRecord
+and returns a :class:`histox.Bag` with each tile's features and center
+coordinates. It accepts any :class:`histox.nn.TileEncoder`; built-in extractors
+provide one through their ``encoder`` property:
+
+.. code-block:: python
+
+    encoder = hx.build_feature_extractor("resnet50_imagenet", tile_px=224).encoder
+    wsi = hx.WSI("slide.svs", tile_px=224, tile_um=112)
+    wsi.qc("otsu")
+    bag = hx.features.extract(encoder, wsi)          # or a path to a .tfrecords file
+    bag.save("bags/")
+
+Features are identical to those of the extractor itself.
+
 .. _bags:
 
 Exporting Features
