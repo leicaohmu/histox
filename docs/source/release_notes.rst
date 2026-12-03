@@ -51,6 +51,13 @@ New features
   :class:`~histox.nn.GatedAttentionPool`, and :class:`~histox.nn.CoxPHLoss` in
   :mod:`histox.nn`. ``CoxPHLoss`` is still importable from
   ``histox.mil.models.ps3``.
+- :func:`histox.save`, :func:`histox.load`, and :func:`histox.load_info` save
+  a PyTorch model to a directory (weights in safetensors format, plus its
+  class, constructor arguments, model card, and tile specification) and
+  rebuild it. ``Aggregator`` and ``TileEncoder`` subclasses record their
+  constructor arguments automatically. ``histox.load`` also reads MIL and tile
+  models saved by the existing trainers. ``safetensors`` is now part of the
+  ``torch`` extra. See :doc:`serialization`.
 
 Changes in behavior
 *******************

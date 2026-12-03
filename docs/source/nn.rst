@@ -48,7 +48,9 @@ Such a model can be:
 * trained with a PyTorch loop over :class:`histox.data.BagDataset`;
 * used for MIL inference and evaluation, which call models through
   :class:`histox.mil.SlideAggregator`;
-* turned into an attention map with :meth:`histox.SpatialMap.from_bag`.
+* turned into an attention map with :meth:`histox.SpatialMap.from_bag`;
+* saved with :func:`histox.save` and rebuilt with :func:`histox.load`.
+  Subclasses record the arguments passed to ``__init__`` for this purpose.
 
 Set ``provides_attention = False`` or ``provides_embedding = False`` on the
 class if ``forward`` does not return per-tile attention or a slide embedding.
@@ -64,6 +66,7 @@ A tile encoder turns tile images into feature vectors. Subclass
 example :func:`tile_transform`). :meth:`TileEncoder.encode` applies both.
 :func:`histox.features.extract` runs an encoder over a slide or a TFRecord and
 returns a :class:`histox.Bag`. See :ref:`custom_extractors` for an example.
+Like aggregators, tile encoders can be saved with :func:`histox.save`.
 
 Built-in feature extractors are tile encoders through their ``encoder``
 property, with identical features:

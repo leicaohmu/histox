@@ -77,7 +77,21 @@ _LAZY_SUBMODULES = {
 }
 
 
+# Functions imported on first use, so ``import histox`` does not import torch.
+_LAZY_ATTRS = {
+    'save': 'histox._serialization',
+    'load': 'histox._serialization',
+    'load_info': 'histox._serialization',
+    'ModelInfo': 'histox._serialization',
+}
+
+
 def __getattr__(name):
+    if name in _LAZY_ATTRS:
+        import importlib
+        value = getattr(importlib.import_module(_LAZY_ATTRS[name]), name)
+        globals()[name] = value
+        return value
     if name in _LAZY_SUBMODULES:
         import importlib
         try:
