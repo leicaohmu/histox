@@ -42,6 +42,11 @@ Main functions
 .. autofunction:: generate_attention_heatmaps
 .. autofunction:: generate_mil_features
 
+Model configuration for loaded models
+*************************************
+
+.. autofunction:: histox.mil.utils.config_for_model
+
 Calling convention
 ******************
 

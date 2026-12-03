@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 # User-facing API for evaluation and prediction.
 
 def eval_mil(
-    weights: str,
+    weights: Union[str, "torch.nn.Module"],
     dataset: Dataset,
     outcomes: Union[str, List[str]],
     bags: Union[str, List[str]],
@@ -48,7 +48,9 @@ def eval_mil(
     Logs classifier metrics (AUROC and AP) to the console.
 
     Args:
-        weights (str): Path to model weights to load.
+        weights (str or torch.nn.Module): Path to a trained model directory,
+            or a model, such as a :class:`histox.nn.Aggregator` or a model
+            loaded with :func:`histox.load`.
         dataset (hx.Dataset): Dataset to evaluation.
         outcomes (str, list(str)): Outcomes.
         bags (str, list(str)): Path to bags, or list of bag file paths.
@@ -57,7 +59,8 @@ def eval_mil(
         config (:class:`histox.mil.TrainerConfig`):
             Configuration for building model. If ``weights`` is a path to a
             model directory, will attempt to read ``mil_params.json`` from this
-            location and load saved configuration. Defaults to None.
+            location and load saved configuration. For a model, defaults to
+            :func:`histox.mil.utils.config_for_model`. Defaults to None.
 
     Keyword arguments:
         outdir (str): Path at which to save results.
@@ -77,16 +80,19 @@ def eval_mil(
             separately. Defaults to None.
 
     """
-    if isinstance(bags, str):
-        utils._verify_compatible_tile_size(weights, bags)
+    model_dir = utils.model_dir_of(weights)
+    if isinstance(bags, str) and model_dir is not None:
+        utils._verify_compatible_tile_size(model_dir, bags)
 
     model, config = utils.load_model_weights(weights, config)
     model.eval()
     params = {
-        'model_path': weights,
+        'model_path': model_dir,
         'eval_bags': bags,
         'eval_filters': dataset._filters,
-        'mil_params': hx.util.load_json(join(weights, 'mil_params.json'))
+        'mil_params': (hx.util.load_json(join(model_dir, 'mil_params.json'))
+                       if model_dir is not None and exists(join(model_dir, 'mil_params.json'))
+                       else config.json_dump())
     }
     return config.eval(
         model,
@@ -319,7 +325,7 @@ def predict_multimodal_mil(
 
 
 def predict_slide(
-    model: str,
+    model: Union[str, "torch.nn.Module"],
     slide: Union[str, hx.WSI],
     extractor: Optional["BaseFeatureExtractor"] = None,
     *,
@@ -333,11 +339,13 @@ def predict_slide(
     """Generate predictions (and attention) for a single slide.
 
     Args:
-        model (str): Path to MIL model.
+        model (str or torch.nn.Module): Path to MIL model, or a model, such
+            as a :class:`histox.nn.Aggregator`.
         slide (str): Path to slide.
         extractor (:class:`histox.mil.BaseFeatureExtractor`, optional):
             Feature extractor. If not provided, will attempt to auto-detect
-            extractor from model.
+            extractor from the model directory, which requires a path or a
+            model loaded from a model directory with :func:`histox.load`.
 
             .. note::
                 If the extractor has a stain normalizer, this will be used to
@@ -374,8 +382,12 @@ def predict_slide(
     if native_normalizer is None:
         native_normalizer = (hx.slide_backend() == 'cucim')
     if extractor is None:
+        model_dir = utils.model_dir_of(model)
+        if model_dir is None:
+            raise ValueError(
+                "The feature extractor of this model is unknown; pass extractor=...")
         extractor, detected_normalizer = rebuild_extractor(
-            model, allow_errors=True, native_normalizer=native_normalizer
+            model_dir, allow_errors=True, native_normalizer=native_normalizer
         )
         if extractor is None:
             raise ValueError(
@@ -398,13 +410,13 @@ def predict_slide(
     # Load model
     model_fn, config = utils.load_model_weights(model, config)
     model_fn.eval()
-    mil_params = hx.util.load_json(join(model, 'mil_params.json'))
-    if 'bags_extractor' not in mil_params:
-        raise ValueError(
-            "Unable to determine extractor used for model {}. "
-            "Please specify an extractor.".format(model)
-        )
-    bags_params = mil_params['bags_extractor']
+    # Tile size of the bags the model was trained on, if known.
+    model_dir = utils.model_dir_of(model)
+    params_path = join(model_dir, 'mil_params.json') if model_dir is not None else None
+    if params_path is not None and exists(params_path):
+        bags_params = hx.util.load_json(params_path).get('bags_extractor') or {}
+    else:
+        bags_params = {}
 
     # Load slide
     if isinstance(slide, str):
@@ -412,7 +424,7 @@ def predict_slide(
             raise ValueError(
                 "Unable to determine tile size for slide {}. "
                 "Either slide must be a histox.WSI object, or tile_px and "
-                "tile_um must be specified in mil_params.json.".format(slide)
+                "tile_um must be specified in the model's mil_params.json.".format(slide)
             )
         slide = hx.WSI(
             slide,
@@ -835,7 +847,7 @@ def run_eval(
 # Tile-level predictions.
 
 def get_mil_tile_predictions(
-    weights: str,
+    weights: Union[str, "torch.nn.Module"],
     dataset: "hx.Dataset",
     bags: Union[str, np.ndarray, List[str]],
     *,
@@ -850,7 +862,8 @@ def get_mil_tile_predictions(
     """Generate tile-level predictions for a MIL model.
 
     Args:
-        weights (str): Path to model weights to load.
+        weights (str or torch.nn.Module): Path to a trained model
+            directory, or a model.
         dataset (:class:`histox.Dataset`): Dataset.
         bags (str, list(str)): Path to bags, or list of bag file paths.
             Each bag should contain PyTorch array of features from all tiles in
@@ -876,8 +889,8 @@ def get_mil_tile_predictions(
     """
     import torch
 
-    if isinstance(bags, str):
-        utils._verify_compatible_tile_size(weights, bags)
+    if isinstance(bags, str) and utils.model_dir_of(weights) is not None:
+        utils._verify_compatible_tile_size(utils.model_dir_of(weights), bags)
 
     # Load model and configuration.
     model, config = utils.load_model_weights(weights, config)
@@ -1037,7 +1050,7 @@ def save_mil_tile_predictions(
 # Feature extraction and attention heatmaps.
 
 def generate_mil_features(
-    weights: str,
+    weights: Union[str, "torch.nn.Module"],
     dataset: "hx.Dataset",
     bags: Union[str, np.ndarray, List[str]],
     *,
@@ -1048,7 +1061,8 @@ def generate_mil_features(
     Returns MILFeatures object.
 
     Args:
-        weights (str): Path to model weights to load.
+        weights (str or torch.nn.Module): Path to a trained model
+            directory, or a model.
         config (:class:`histox.mil.TrainerConfig`):
             Configuration for building model. If ``weights`` is a path to a
             model directory, will attempt to read ``mil_params.json`` from this
@@ -1065,7 +1079,7 @@ def generate_mil_features(
     model, config = utils.load_model_weights(weights, config)
 
     # Ensure the model is valid for generating features.
-    if not hasattr(model, 'get_last_layer_activations'):
+    if not SlideAggregator(model).supports_activations:
         raise errors.ModelError(
             f"Model {model.__class__.__name__} is not supported; could not "
             "find method 'get_last_layer_activations'")

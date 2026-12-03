@@ -372,6 +372,12 @@ To evaluate a saved MIL model on an external dataset, first extract features fro
 
 As with training, attention heatmaps can be generated for attention-based MIL models with the argument ``attention_heatmaps=True``, and these can be customized using ``cmap`` and ``interpolation`` arguments.
 
+:func:`histox.mil.eval_mil`, :func:`histox.mil.predict_slide`, :func:`histox.mil.get_mil_tile_predictions`, and :func:`histox.mil.generate_mil_features` also accept a model object, such as an :class:`histox.nn.Aggregator` trained in your own loop, instead of a model directory. The configuration then defaults to ``mil_config(model)`` (classification); pass ``config=`` otherwise. A model loaded with :func:`histox.load` from a model directory keeps the configuration and feature extractor saved there.
+
+.. code-block:: python
+
+    df = hx.mil.eval_mil(model, dataset, outcomes='HPV_status', bags='/path/to/bags')
+
 .. image:: att_heatmap.jpg
 
 Generating Predictions
@@ -403,7 +409,7 @@ In addition to generating slide-level predictions during training and evaluation
 Single-Slide Inference
 **********************
 
-Predictions can also be generated for individual slides, without requiring the user to manually generate feature bags. Use :func:`histox.model.predict_slide` to generate predictions for a single slide. The first argument is th path to the saved MIL model (a directory containing ``mil_params.json``), and the second argument can either be a path to a slide or a loaded :class:`hx.WSI` object.
+Predictions can also be generated for individual slides, without requiring the user to manually generate feature bags. Use :func:`histox.model.predict_slide` to generate predictions for a single slide. The first argument is the path to the saved MIL model (a directory containing ``mil_params.json``) or a model object, which then needs ``extractor=``, and the second argument can either be a path to a slide or a loaded :class:`hx.WSI` object.
 
 .. code-block:: python
 

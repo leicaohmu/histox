@@ -139,6 +139,14 @@ If ``slide`` is a :class:`histox.WSI`, the heatmap will be calculated only withi
 
 If ``slide`` is a path to a slide, Regions of Interest can be provided through the optional ``roi_dir`` or ``rois`` arguments.
 
+``model`` can also be a PyTorch module, such as a model being trained in your own loop or one loaded with :func:`histox.load`. A module takes a batch of tiles and returns outputs for each tile; give its tile size with ``tile_spec`` (not needed if ``slide`` is a :class:`histox.WSI`, or if the module was saved with a tile specification):
+
+.. code-block:: python
+
+    heatmap = hx.Heatmap('/path/to/slide.svs', model, tile_spec=hx.TileSpec(224, '20x'))
+
+Tiles are preprocessed with the module's ``transform`` if it is a :class:`histox.nn.TileEncoder`, and otherwise as for HistoX-trained models (``x / 127.5 - 1``); pass ``transform=`` to choose. A ``normalizer`` and ``apply_softmax`` can be given as well. The module runs on its current device unless ``device`` is passed.
+
 Once generated, heatmaps can be rendered and displayed (ie. in a Jupyter notebook) with :meth:`histox.Heatmap.plot`.
 
 .. code-block:: python

@@ -79,6 +79,17 @@ New features
   custom models. :class:`histox.workflows.TileClassifierMethod` accepts the
   same ``model`` values.
 
+- :class:`histox.Heatmap` accepts a PyTorch module, with ``tile_spec``,
+  ``normalizer``, ``transform``, and ``apply_softmax``; a
+  :class:`histox.nn.TileEncoder` is preprocessed with its own ``transform``.
+- :func:`histox.mil.eval_mil`, :func:`~histox.mil.predict_slide`,
+  :func:`~histox.mil.get_mil_tile_predictions`,
+  :func:`~histox.mil.generate_mil_features`, and
+  :func:`histox.mil.utils.load_model_weights` accept a model object, such as an
+  Aggregator, as well as a model directory. Last-layer activations
+  (``generate_mil_features``, ``MILFeatures``) work with Aggregators that provide
+  an embedding.
+
 Changes in behavior
 *******************
 
