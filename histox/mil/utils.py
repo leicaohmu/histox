@@ -91,6 +91,18 @@ def load_model_weights(
                     'Could not find output_shape in `mil_params.json`.'
                 )
 
+    # A model saved with histox.save() by the trainer is rebuilt with the
+    # arguments it was created with.
+    saved = None
+    if isdir(weights) and mil_params is not None and mil_params.get('histox_model'):
+        saved = join(weights, mil_params['histox_model'])
+    if saved is not None and exists(join(saved, 'histox_model.json')):
+        log.info(f"Loading model from [green]{saved}[/]")
+        model = hx.load(saved, map_location=get_device())
+        if hasattr(model, 'relocate'):
+            model.relocate()  # type: ignore
+        return model, config
+
     # Build the model
     model = config.build_model(input_shape, output_shape)
     if isdir(weights):
@@ -574,9 +586,16 @@ def _validate_model(
     allow_errors: bool = False
 ) -> Tuple[bool, bool]:
     """Validate that a model supports attention and/or UQ."""
-    if attention and not hasattr(model, 'calculate_attention'):
+    from ._aggregator import SlideAggregator, is_aggregator
+    if is_aggregator(model):
+        agg = SlideAggregator(model)
+        supports_attention, supports_uq = agg.supports_attention, agg.supports_uq
+    else:
+        supports_attention = hasattr(model, 'calculate_attention')
+        supports_uq = 'uq' in inspect.signature(model.forward).parameters
+    if attention and not supports_attention:
         msg = (
-            "Model '{}' does not have a method 'calculate_attention'. "
+            "Model '{}' does not provide attention. "
             "Unable to calculate or display attention.".format(
                 model.__class__.__name__
             )
@@ -586,7 +605,7 @@ def _validate_model(
             log.warning(msg)
         else:
             raise RuntimeError(msg)
-    if uq and not ('uq' in inspect.signature(model.forward).parameters):
+    if uq and not supports_uq:
         msg = (
             "Model '{}' does not support UQ. "
             "Unable to calculate uncertainty.".format(

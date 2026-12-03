@@ -7,12 +7,34 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn import __version__ as sklearn_version
 from packaging import version
 from fastai.vision.all import (
-    DataLoaders, Learner, SaveModelCallback, CSVLogger
+    Callback, DataLoaders, Learner, SaveModelCallback, CSVLogger
 )
 
 from histox import log
 from histox.model import torch_utils
 from .._params import TrainerConfig
+
+# -----------------------------------------------------------------------------
+
+class AggregatorCallback(Callback):
+    """Call a :class:`histox.nn.Aggregator` from a fastai Learner.
+
+    The MIL dataloaders yield ``(bags, lens, targets)``. Before each batch the
+    lengths are turned into the boolean mask an Aggregator takes, and after
+    the forward pass the logits are taken from its
+    :class:`~histox.nn.AggregatorOutput`, so losses and metrics see a tensor.
+    The Learner keeps the Aggregator itself as ``learner.model``.
+    """
+
+    order = -5
+
+    def before_batch(self):
+        from histox.nn import lens_to_mask
+        bags, lens = self.learn.xb
+        self.learn.xb = (bags, lens_to_mask(lens, bags.shape[1]))
+
+    def after_pred(self):
+        self.learn.pred = self.learn.pred.logits
 
 # -----------------------------------------------------------------------------
 
@@ -133,13 +155,7 @@ def build_learner(
     model = config.build_model(n_in, n_out).to(device)
 
     from histox.mil._aggregator import is_aggregator
-    if is_aggregator(model):
-        raise NotImplementedError(
-            f"{type(model).__name__} is a histox.nn.Aggregator. The fastai MIL "
-            "trainer does not support Aggregator models yet; train it with a "
-            "PyTorch loop over histox.data.BagDataset (see the MIL guide, "
-            "'Training with your own loop'), then use it for inference and "
-            "evaluation as usual.")
+    learner_cbs = [AggregatorCallback()] if is_aggregator(model) else []
 
     if hasattr(model, 'relocate'):
         model.relocate()
@@ -160,6 +176,7 @@ def build_learner(
 
     # Create learning and fit.
     dls = DataLoaders(train_dl, val_dl)
-    learner = Learner(dls, model, loss_func=loss_func, metrics=config.get_metrics(), path=outdir)
+    learner = Learner(dls, model, loss_func=loss_func, metrics=config.get_metrics(), path=outdir,
+                      cbs=learner_cbs)
 
     return learner, (n_in, n_out)

@@ -22,7 +22,7 @@ Model Configuration
 
 To train an MIL model using exported features, first prepare an MIL configuration using :func:`histox.mil.mil_config`.
 
-The first argument to this function is the model architecture (which can be a name or a custom ``torch.nn.Module`` model), and the remaining arguments are used to configure the training process, such as learning rate and number of epochs. Training is executed using `FastAI <https://docs.fast.ai/>`_ with `1cycle learning rate scheduling <https://arxiv.org/pdf/1803.09820.pdf%E5%92%8CSylvain>`_.
+The first argument to this function is the model architecture: a registered name, a model class (such as :class:`histox.models.ABMIL` or your own :class:`histox.nn.Aggregator` subclass), or a model instance. The remaining arguments configure the training process, such as learning rate and number of epochs. By default, training is executed using `FastAI <https://docs.fast.ai/>`_ with `1cycle learning rate scheduling <https://arxiv.org/pdf/1803.09820.pdf%E5%92%8CSylvain>`_.
 
 .. code-block:: python
 
@@ -38,6 +38,45 @@ Available models out-of-the-box include `attention-based MIL <https://github.com
     pip install slideflow-gpl
 
 Custom MIL models can also be trained with this API, as discussed `below <custom_mil>`_.
+
+Aggregator models
+-----------------
+
+Any :class:`histox.nn.Aggregator` can be trained with :func:`histox.mil.train_mil`
+and :meth:`histox.Project.train_mil`. Pass the class, which is built as
+``model(n_features, n_outputs)``, or an instance, which is trained as given:
+
+.. code-block:: python
+
+    config = mil_config(hx.models.ABMIL, lr=1e-4)
+    # or, with other constructor arguments:
+    config = mil_config(hx.models.ABMIL(1024, 2, z_dim=128), lr=1e-4)
+
+The trained model is also saved with :func:`histox.save` in a ``model``
+subfolder of the model directory, so :func:`histox.load`,
+:func:`histox.mil.eval_mil`, and :func:`histox.mil.utils.load_model_weights`
+rebuild it with the arguments it was created with.
+
+Trainers
+--------
+
+``mil_config(..., trainer=...)`` selects how the model is trained:
+
+``'fastai'`` (default)
+    fastai ``Learner`` with the 1cycle schedule and, if ``lr=None``, a
+    learning-rate search. :func:`histox.mil.train_mil` returns the Learner.
+
+``'torch'``
+    A plain PyTorch loop (:class:`histox.mil.TorchTrainerConfig`) that does not
+    need fastai: AdamW, the 1cycle schedule (``fit_one_cycle=True``), and
+    class-weighted loss. It keeps the weights of the best epoch and writes the
+    same files as the fastai trainer. If ``lr=None``, it uses ``1e-4``.
+    :func:`histox.mil.train_mil` returns a :class:`histox.mil.TrainResult`
+    with the trained ``model``, its ``path``, and the ``history`` of each
+    epoch. It does not support multimodal models.
+
+If fastai is not installed, ``trainer='fastai'`` falls back to ``'torch'`` with a
+warning.
 
 
 Classification & Regression
@@ -223,9 +262,8 @@ Custom Architectures
    New models should subclass :class:`histox.nn.Aggregator`: implement
    ``forward(features, mask)`` and return an
    :class:`~histox.nn.AggregatorOutput`. Such a model works with HistoX
-   inference, evaluation, and attention maps without registration. Train it
-   with a loop as shown above; support in :func:`histox.mil.train_mil` follows
-   in a later release. See :doc:`nn`.
+   training (see `Aggregator models`_), inference, evaluation, and attention
+   maps without registration. See :doc:`nn`.
 
 The guidelines below apply to models trained with :func:`histox.mil.train_mil`.
 

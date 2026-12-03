@@ -22,6 +22,7 @@ from ._params import (
     TrainerConfig,
     MILModelConfig
 )
+from .train._torch import TorchTrainerConfig, TrainResult
 from .utils import load_model_weights, load_mil_config
 from .ps3 import (
     PS3HistologyPrototypeEncoder,
@@ -40,6 +41,11 @@ from ._registry import (
 @register_trainer
 def fastai():
     return TrainerConfig
+
+
+@register_trainer('torch')
+def _torch_trainer():
+    return TorchTrainerConfig
 
 # -----------------------------------------------------------------------------
 

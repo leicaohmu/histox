@@ -793,7 +793,7 @@ def run_eval(
     if outdir:
         if not exists(outdir):
             os.makedirs(outdir)
-        model_dir = hx.util.get_new_model_dir(outdir, config.model_config.model)
+        model_dir = hx.util.get_new_model_dir(outdir, config.model_config.model_name)
         if params is not None:
             hx.util.write_json(params, join(model_dir, 'mil_params.json'))
         pred_out = join(model_dir, 'predictions.parquet')

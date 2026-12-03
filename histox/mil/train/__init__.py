@@ -126,6 +126,41 @@ def build_fastai_learner(
     """
     from . import _fastai
 
+    bags, targets, train_idx, val_idx, unique = _prepare_bags(
+        config, train_dataset, val_dataset, outcomes, bags, outdir=outdir)
+
+    # Build FastAI Learner
+    learner, (n_in, n_out) = _fastai.build_learner(
+        config,
+        bags=bags,
+        targets=targets,
+        train_idx=train_idx,
+        val_idx=val_idx,
+        unique_categories=unique,
+        outdir=outdir,
+        **kwargs
+    )
+    if return_shape:
+        return learner, (n_in, n_out)
+    else:
+        return learner
+
+
+def _prepare_bags(
+    config: TrainerConfig,
+    train_dataset: Dataset,
+    val_dataset: Dataset,
+    outcomes: Union[str, List[str]],
+    bags: Union[str, np.ndarray, List[str]],
+    *,
+    outdir: Optional[str] = None,
+):
+    """Bags, targets, and train/validation indices, grouped by slide or patient.
+
+    Returns:
+        Tuple of bags, targets, training indices, validation indices, and the
+        unique categories (None for regression).
+    """
     labels, unique = utils.get_labels((train_dataset, val_dataset), outcomes, config.is_classification())
 
     # Prepare bags
@@ -175,22 +210,7 @@ def build_fastai_learner(
         len(train_idx), len(train_slides)))
     log.info("Validation dataset: {} merged bags (from {} possible slides)".format(
         len(val_idx), len(val_slides)))
-
-    # Build FastAI Learner
-    learner, (n_in, n_out) = _fastai.build_learner(
-        config,
-        bags=bags,
-        targets=targets,
-        train_idx=train_idx,
-        val_idx=val_idx,
-        unique_categories=unique,
-        outdir=outdir,
-        **kwargs
-    )
-    if return_shape:
-        return learner, (n_in, n_out)
-    else:
-        return learner
+    return bags, targets, train_idx, val_idx, unique
 
 
 def build_multimodal_learner(
@@ -407,6 +427,7 @@ def _train_mil(
 
     # Train.
     _fastai.train(learner, config)
+    _save_histox_model(learner.model, outdir)
 
     # Generate validation predictions.
     df, attention = predict_mil(
@@ -523,6 +544,29 @@ def _train_multimodal_mil(
     return learner
 
 # ------------------------------------------------------------------------------
+
+def _save_histox_model(model, outdir: Optional[str]) -> None:
+    """Save a trained Aggregator with :func:`histox.save` next to the weights.
+
+    The model directory then also loads with :func:`histox.load`, rebuilding
+    the model with the arguments it was created with. Recorded in
+    ``mil_params.json`` as ``histox_model``.
+    """
+    from .._aggregator import is_aggregator
+    if not outdir or not is_aggregator(model):
+        return
+    try:
+        hx.save(model, join(outdir, 'model'), overwrite=True)
+    except (TypeError, ValueError) as e:
+        log.warning(f"Could not save the model with histox.save ({e}); it can "
+                    "still be loaded from its weights with its configuration.")
+        return
+    params_path = join(outdir, 'mil_params.json')
+    if exists(params_path):
+        params = hx.util.load_json(params_path)
+        params['histox_model'] = 'model'
+        hx.util.write_json(params, params_path)
+
 
 def _log_mil_params(config, outcomes, unique, bags, n_in, n_out, outdir=None):
     """Log MIL parameters to JSON."""
