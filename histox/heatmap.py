@@ -43,7 +43,7 @@ class Heatmap:
     def __init__(
         self,
         slide: Union[str, WSI],
-        model: str,
+        model: Union[str, "torch.nn.Module"],
         stride_div: Optional[int] = None,
         batch_size: int = 32,
         num_threads: Optional[int] = None,
@@ -53,6 +53,11 @@ class Heatmap:
         generator_kwargs: Optional[Dict[str, Any]] = None,
         device: Optional["torch.device"] = None,
         load_method: Optional[str] = None,
+        *,
+        tile_spec: Optional["hx.TileSpec"] = None,
+        normalizer: Optional["hx.norm.StainNormalizer"] = None,
+        transform: Optional[Callable] = None,
+        apply_softmax: Optional[bool] = None,
         **wsi_kwargs
     ) -> None:
         """Initialize a heatmap from a path to a slide or a :class:`histox.WSI`.
@@ -85,9 +90,22 @@ class Heatmap:
                     # Generate the heatmap
                     heatmap = hx.Heatmap(wsi, model_path)
 
+            Create a heatmap from a PyTorch module, such as a fine-tuned
+            model or one loaded with :func:`histox.load`.
+
+                .. code-block:: python
+
+                    heatmap = hx.Heatmap('slide.svs', model,
+                                         tile_spec=hx.TileSpec(224, '20x'))
+
         Args:
             slide (str): Path to slide.
-            model (str): Path to Tensorflow or PyTorch model.
+            model (str or torch.nn.Module): Path to a Tensorflow or PyTorch
+                model saved by HistoX, or a PyTorch module that maps a batch
+                of tiles ``(B, C, H, W)`` to outputs ``(B, C_out)``. For a
+                module, ``tile_spec`` gives the tile size unless ``slide`` is
+                a :class:`histox.WSI` or the module was loaded with
+                :func:`histox.load` and has a saved tile specification.
             stride_div (int, optional): Divisor for stride when convoluting
                 across slide. Defaults to 2.
             roi_dir (str, optional): Directory in which slide ROI is contained.
@@ -124,7 +142,18 @@ class Heatmap:
             generator_kwargs (dict, optional): Keyword arguments passed to
                 the :meth:`histox.WSI.build_generator()`.
             device (torch.device, optional): PyTorch device. Defaults to
-                initializing a new CUDA device.
+                initializing a new CUDA device. A module is moved to this
+                device if it is given; otherwise it runs where it is.
+            tile_spec (:class:`histox.TileSpec`, optional): Tile size for a
+                module. Ignored for saved models, which record their own.
+            normalizer (:class:`histox.norm.StainNormalizer`, optional):
+                Stain normalizer for a module. Defaults to None.
+            transform (callable, optional): Preprocessing from ``uint8`` tiles
+                to module input. Defaults to the module's ``transform`` for a
+                :class:`histox.nn.TileEncoder`, and otherwise to the scaling
+                used by HistoX-trained models (``x / 127.5 - 1``).
+            apply_softmax (bool, optional): Apply softmax to the outputs of a
+                module. Defaults to True.
 
         Keyword args:
             Any keyword argument accepted by :class:`histox.WSI`.
@@ -133,6 +162,19 @@ class Heatmap:
             raise ValueError("Invalid argument: cannot supply both "
                              "num_processes and num_threads")
         self.insets = []  # type: List[Inset]
+
+        if not isinstance(model, str):
+            self._init_from_module(
+                slide, model, stride_div=stride_div, batch_size=batch_size,
+                num_threads=num_threads, num_processes=num_processes,
+                img_format=img_format, generate=generate,
+                generator_kwargs=generator_kwargs, device=device,
+                tile_spec=tile_spec, normalizer=normalizer, transform=transform,
+                apply_softmax=apply_softmax, **wsi_kwargs)
+            return
+        if tile_spec is not None or transform is not None or normalizer is not None:
+            log.warning("tile_spec, normalizer, and transform are used only when "
+                        "model is a module; using the saved model's settings.")
 
         model_config = hx.util.get_model_config(model)
         self.uq = model_config['hp']['uq']
@@ -230,6 +272,64 @@ class Heatmap:
             if generator_kwargs is None:
                 generator_kwargs = {}
             self.generate(**generator_kwargs)
+        elif generator_kwargs:
+            log.warn("Heatmap generate=False, ignoring generator_kwargs ("
+                     f"{generator_kwargs})")
+
+    def _init_from_module(
+        self,
+        slide: Union[str, WSI],
+        model: "torch.nn.Module",
+        *,
+        stride_div: Optional[int],
+        img_format: str,
+        generate: bool,
+        generator_kwargs: Optional[Dict[str, Any]],
+        device: Optional["torch.device"],
+        tile_spec: Optional["hx.TileSpec"],
+        transform: Optional[Callable],
+        **kwargs
+    ) -> None:
+        """Set up a heatmap for a PyTorch module (see ``__init__``)."""
+        import torch
+        if not isinstance(model, torch.nn.Module):
+            raise TypeError(
+                f"model must be a path or a torch.nn.Module, got {type(model).__name__}")
+        if tile_spec is None:
+            info = getattr(model, 'histox_info', None)
+            tile_spec = getattr(info, 'tile_spec', None)
+        if isinstance(slide, WSI):
+            if tile_spec is not None and (
+                    (tile_spec.tile_px, str(tile_spec.tile_um))
+                    != (slide.tile_px, str(slide.tile_um))):
+                raise ValueError(
+                    f"tile_spec ({tile_spec.tile_px} px, {tile_spec.tile_um}) does not "
+                    f"match the slide ({slide.tile_px} px, {slide.tile_um}).")
+            size_kw: Dict[str, Any] = {}
+        elif tile_spec is None:
+            raise ValueError(
+                "The tile size of a module is unknown; pass tile_spec=hx.TileSpec("
+                "tile_px, tile_um), or a histox.WSI as the slide.")
+        else:
+            size_kw = dict(tile_px=tile_spec.tile_px, tile_um=tile_spec.tile_um,
+                           stride_div=2 if stride_div is None else stride_div)
+        if device is not None:
+            model = model.to(device)
+        if kwargs.get('apply_softmax') is None:
+            kwargs['apply_softmax'] = True
+        ModelHeatmap.__init__(
+            self, slide, model,
+            img_format=('png' if img_format == 'auto' else img_format),
+            generate=False, **size_kw, **kwargs)
+        if transform is None:
+            from histox.nn import TileEncoder
+            if isinstance(model, TileEncoder) and model.transform is not None:
+                transform = model.transform
+        if transform is not None:
+            self.interface.transform = transform
+        self.device = device
+        if generate:
+            self.generate(**(generator_kwargs or {}))
         elif generator_kwargs:
             log.warn("Heatmap generate=False, ignoring generator_kwargs ("
                      f"{generator_kwargs})")

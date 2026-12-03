@@ -69,18 +69,13 @@ class MILFeatures:
         # --- Prepare model ---------------------------------------------------
         if model is not None:
             # Load or build the model.
-            if isinstance(model, str):
-                self.model, self.config = load_model_weights(model, config)
-            elif config is None:
-                raise ValueError("Model config required for model initialization when a torch Module is provided as a model.")
-            else:
-                self.model = model
-                self.config = config
+            # A path, or a model with config_for_model() as the default config.
+            self.model, self.config = load_model_weights(model, config)
             self.set_device(device)
             self.model.to(self.device)  # type: ignore
 
             # Ensure model is compatible.
-            if not hasattr(self.model, 'get_last_layer_activations'):
+            if not SlideAggregator(self.model).supports_activations:
                 raise errors.ModelError(
                     f"Model {model.__class__.__name__} is not supported; could not "
                     "find method 'get_last_layer_activations'")

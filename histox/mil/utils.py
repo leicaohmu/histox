@@ -20,8 +20,39 @@ if TYPE_CHECKING:
 
 # -----------------------------------------------------------------------------
 
+def config_for_model(
+    model: "torch.nn.Module",
+    config: Optional[TrainerConfig] = None
+) -> TrainerConfig:
+    """The configuration to evaluate a loaded MIL model with.
+
+    Returns ``config`` if given. A model loaded with :func:`histox.load` from
+    a MIL model directory uses the configuration saved there
+    (``mil_params.json``). Otherwise the default configuration for the model,
+    ``mil_config(model)``, is used: classification with cross-entropy loss.
+    Pass ``config=mil_config(model, loss='mse')`` for a regression model.
+    """
+    if config is not None:
+        return config
+    info = getattr(model, 'histox_info', None)
+    params = getattr(info, 'config', None) if getattr(info, 'format', None) == 'legacy-mil' else None
+    if params and 'params' in params:
+        return hx.mil.mil_config(trainer=params.get('trainer', 'fastai'), **params['params'])
+    return hx.mil.mil_config(model)
+
+
+def model_dir_of(model: Any) -> Optional[str]:
+    """The MIL model directory a module was loaded from with :func:`histox.load`."""
+    if isinstance(model, str):
+        return model
+    info = getattr(model, 'histox_info', None)
+    if getattr(info, 'format', None) == 'legacy-mil':
+        return info.path
+    return None
+
+
 def load_model_weights(
-    weights: str,
+    weights: Union[str, "torch.nn.Module"],
     config: Optional[TrainerConfig] = None,
     *,
     input_shape: Optional[int] = None,
@@ -31,7 +62,9 @@ def load_model_weights(
     """Load weights and build model.
 
     Args:
-        weights (str): Path to model weights.
+        weights (str or torch.nn.Module): Path to model weights, or a loaded
+            model, such as a :class:`histox.nn.Aggregator`, which is returned
+            with its configuration (see :func:`config_for_model`).
         config (:class:`histox.mil.TrainerConfig`):
             Configuration for building model. If ``weights`` is a path to a
             model directory, will attempt to read ``mil_params.json`` from this
@@ -47,6 +80,9 @@ def load_model_weights(
         :class:`torch.nn.Module`: Loaded model.
     """
     import torch
+
+    if isinstance(weights, torch.nn.Module):
+        return weights, config_for_model(weights, config)
 
     if exists(join(weights, 'mil_params.json')):
         mil_params = hx.util.load_json(join(weights, 'mil_params.json'))
