@@ -5,7 +5,8 @@
 histox.nn
 =========
 
-:mod:`histox.nn` defines the interfaces that HistoX models implement. A model
+:mod:`histox.nn` defines the interfaces that HistoX models implement: slide
+aggregators and tile encoders, plus reusable layers and losses. A model
 that follows them works with the rest of HistoX without being registered or
 configured.
 
@@ -54,6 +55,33 @@ class if ``forward`` does not return per-tile attention or a slide embedding.
 
 Reference models built this way are in :doc:`models`.
 
+Tile encoders
+-------------
+
+A tile encoder turns tile images into feature vectors. Subclass
+:class:`TileEncoder`, implement ``forward`` on preprocessed images, and set
+``num_features`` and ``transform`` (from ``uint8`` tiles to model input, for
+example :func:`tile_transform`). :meth:`TileEncoder.encode` applies both.
+:func:`histox.features.extract` runs an encoder over a slide or a TFRecord and
+returns a :class:`histox.Bag`. See :ref:`custom_extractors` for an example.
+
+Built-in feature extractors are tile encoders through their ``encoder``
+property, with identical features:
+
+.. code-block:: python
+
+    encoder = hx.build_feature_extractor("resnet50_imagenet", tile_px=224).encoder
+
+Layers and losses
+-----------------
+
+* :class:`MaskedMeanPool` and :class:`MaskedMaxPool` pool the real tiles of
+  each bag.
+* :class:`GatedAttentionPool` is the gated attention of Ilse et al. (2018) and
+  returns the pooled features and the weights.
+* :class:`CoxPHLoss` is the negative Cox partial log-likelihood, previously
+  defined in ``histox.mil.models.ps3`` (still importable from there).
+
 API
 ---
 
@@ -61,6 +89,19 @@ API
    :members: forward, full_mask
 
 .. autoclass:: AggregatorOutput
+
+.. autoclass:: TileEncoder
+   :members: forward, encode, card, config, from_extractor
+
+.. autofunction:: tile_transform
+
+.. autoclass:: MaskedMeanPool
+
+.. autoclass:: MaskedMaxPool
+
+.. autoclass:: GatedAttentionPool
+
+.. autoclass:: CoxPHLoss
 
 .. autofunction:: lens_to_mask
 

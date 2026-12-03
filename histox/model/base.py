@@ -14,6 +14,7 @@ from histox.util import log, log_manifest, no_scope  # noqa: F401
 if TYPE_CHECKING:
     import torch
     from histox.model._card import ModelCard
+    from histox.nn import TileEncoder
     from histox.norm import StainNormalizer
 
 
@@ -479,18 +480,26 @@ class BaseFeatureExtractor:
     license = ''
     citation = ''
 
-    def __init__(self, backend: str, include_preds: bool = False) -> None:
+    def __init__(self, backend: str = 'torch', include_preds: bool = False) -> None:
         """Initialize the base feature extractor.
 
         Args:
-            backend (str): Either 'tensorflow' or 'torch'. Used to determine
-                which Tensor format this feature extractor can work with.
+            backend (str): Either 'torch' (default) or 'tensorflow'. Used to
+                determine which Tensor format this feature extractor can work
+                with. The TensorFlow backend is deprecated.
             include_preds (bool): Whether the output of this extractor
                 also returns predictions. If so, they should be returned
                 after the features. Defaults to False.
+
+        New tile encoders should subclass :class:`histox.nn.TileEncoder`
+        instead; existing PyTorch extractors are available as one through
+        :attr:`encoder`.
         """
 
         assert backend in ('tensorflow', 'torch')
+        if backend == 'tensorflow':
+            from histox._deprecation import warn_tensorflow
+            warn_tensorflow()
         self.include_preds = include_preds
 
         # ---------------------------------------------------------------------
@@ -552,6 +561,17 @@ class BaseFeatureExtractor:
         """
         from histox.model._card import card_from_extractor
         return card_from_extractor(self)
+
+    @property
+    def encoder(self) -> "TileEncoder":
+        """This extractor as a :class:`histox.nn.TileEncoder`.
+
+        The network, preprocessing, and output handling are reused unchanged,
+        so features are identical. Use it with :func:`histox.features.extract`
+        or anywhere a ``TileEncoder`` is expected. PyTorch extractors only.
+        """
+        from histox.nn import TileEncoder
+        return TileEncoder.from_extractor(self)
 
     @property
     def module(self) -> Optional["torch.nn.Module"]:

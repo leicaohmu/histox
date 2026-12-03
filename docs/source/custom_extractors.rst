@@ -5,8 +5,47 @@ Custom Feature Extractors
 
 HistoX includes several :ref:`pretrained feature extractors <mil>` for converting image tiles into feature vectors as well as tools to assist with building your own feature extractor. In this note, we'll walk through the process of building a custom feature extractor from both a PyTorch and Tensorflow model.
 
-PyTorch
-*******
+Tile encoders
+*************
+
+The simplest way to use your own network is to subclass
+:class:`histox.nn.TileEncoder`, an ordinary ``torch.nn.Module``. Implement
+``forward`` on preprocessed images and set ``num_features`` and ``transform``:
+
+.. code-block:: python
+
+    import torchvision
+    from torch import nn
+    import histox as hx
+
+    class ResNet18Encoder(hx.nn.TileEncoder):
+        num_features = 512
+
+        def __init__(self):
+            super().__init__()
+            net = torchvision.models.resnet18(weights="DEFAULT")
+            net.fc = nn.Identity()
+            self.net = net
+            self.transform = hx.nn.tile_transform(224)   # uint8 tiles -> model input
+
+        def forward(self, images):
+            return self.net(images)
+
+    wsi = hx.WSI("slide.svs", tile_px=224, tile_um=112)
+    wsi.qc("otsu")
+    bag = hx.features.extract(ResNet18Encoder(), wsi)   # features and tile coordinates
+    bag.save("bags/")
+
+No registration is needed. :func:`histox.features.extract` reads the tiles of a
+slide or a TFRecord and returns a :class:`histox.Bag`, ready for
+:class:`histox.data.BagDataset` and MIL models. See :doc:`nn`.
+
+The sections below describe the older extractor classes, which are still used
+by :func:`histox.build_feature_extractor` and
+:meth:`histox.Dataset.generate_feature_bags`.
+
+PyTorch extractor classes
+*************************
 
 Feature extractors are implemented as a subclass of :class:`histox.model.extractors._factory_torch.TorchFeatureExtractor`. The base class provides core functionality and helper methods for generating features from image tiles (dtype uint8) or whole-slide images (type :class:`histox.WSI`).
 
