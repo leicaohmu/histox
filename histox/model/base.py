@@ -60,7 +60,8 @@ class _ModelParams:
         normalizer: Optional[str] = None,
         normalizer_source: Optional[str] = None,
         include_top: bool = True,
-        drop_images: bool = False
+        drop_images: bool = False,
+        model_kwargs: Optional[Dict[str, Any]] = None
     ) -> None:
         """Configure a set of training parameters via keyword arguments.
 
@@ -77,7 +78,12 @@ class _ModelParams:
                 magnification (str, e.g. "20x"). Defaults to 302.
             epochs (int): Number of epochs to train the full model. Defaults to 3.
             toplayer_epochs (int): Number of epochs to only train the fully-connected layers. Defaults to 0.
-            model (str): Base model architecture name. Defaults to 'xception'.
+            model (str, callable, or torch.nn.Module): Base model. A registered
+                architecture name, such as ``'resnet50'``; with the PyTorch
+                backend, also a model class or function (or its import path,
+                such as ``'mypackage.nets.MyNet'``), or a ``torch.nn.Module``
+                instance, such as a :class:`histox.nn.TileEncoder`, which is
+                copied for each model built. Defaults to 'xception'.
             pooling (str): Post-convolution pooling. 'max', 'avg', or 'none'. Defaults to 'max'.
             loss (str): Loss function. Defaults to 'sparse_categorical_crossentropy'.
             learning_rate (float): Learning rate. Defaults to 0.0001.
@@ -140,6 +146,12 @@ class _ModelParams:
                 to True. include_top=False is not currently compatible with the PyTorch backend.
             drop_images (bool): Drop images, using only other slide-level features as input.
                 Defaults to False.
+            model_kwargs (dict, optional): Keyword arguments for building a
+                model given as a class, function, or import path. For a
+                model instance, the arguments it was created with, recorded
+                automatically for :class:`histox.nn.TileEncoder` subclasses, so
+                the model can be rebuilt from ``params.json``. PyTorch only.
+                Defaults to None.
         """
         if isinstance(tile_um, str):
             hx.util.assert_is_mag(tile_um)
@@ -149,6 +161,7 @@ class _ModelParams:
         self.tile_um = tile_um
         self.toplayer_epochs = toplayer_epochs
         self.epochs = epochs if isinstance(epochs, list) else [epochs]
+        self.model_kwargs = model_kwargs
         self.model = model
         self.pooling = pooling if pooling != 'none' else None
         self.loss = loss
@@ -212,18 +225,22 @@ class _ModelParams:
 
     @model.setter
     def model(self, m: Union[str, Any, Dict[str, Any]]) -> None:
+        self._model = self._resolve_model(m)
+
+    def _resolve_model(self, m: Union[str, Any, Dict[str, Any]]) -> str:
+        """Register ``m`` and return the model name stored in ``params.json``."""
         if isinstance(m, dict):
             assert len(m) == 1
             model_name, model = list(m.items())[0]
             assert isinstance(model_name, str)
             self.ModelDict.update(m)
-            self._model = model_name
+            return model_name
         elif isinstance(m, str):
             assert m in self.ModelDict or m.startswith('timm_')
-            self._model = m
+            return m
         else:
             self.ModelDict.update({'custom': m})
-            self._model = 'custom'
+            return 'custom'
 
     @property
     def loss(self) -> str:
@@ -261,6 +278,7 @@ class _ModelParams:
             'load_dict',
             'OptDict',
             'ModelDict',
+            'model_module',
             'RegressionLossDict',
             'AllLossDict',
             'get_model_loader'
