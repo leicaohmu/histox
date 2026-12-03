@@ -25,6 +25,13 @@ New features
   bags in a batch and returns a ``mask`` and ``lens``. See
   :doc:`data_datasets`. The existing ``histox.mil.data.BagDataset`` used by
   the MIL trainer is unchanged.
+- :class:`histox.data.TileDataset`, :class:`histox.data.TileBagDataset`, and
+  :class:`histox.data.SlideDataset`, reading tiles through a
+  :class:`histox.data.TileStore`: :class:`~histox.data.TFRecordStore` (fast
+  random access by index) or :class:`~histox.data.SlideStore` (directly from
+  slides). ``TileBagDataset`` serves bags of tile images for end-to-end
+  training of an encoder and an aggregator; :func:`histox.data.collate_bags`
+  now pads image bags as well. See :doc:`data_datasets`.
 - :mod:`histox.nn` with :class:`histox.nn.Aggregator`, the base class for
   slide-level models. ``forward(features, mask)`` returns an
   :class:`~histox.nn.AggregatorOutput` with logits, per-tile attention, and
