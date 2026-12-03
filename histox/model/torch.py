@@ -63,6 +63,54 @@ class LinearBlock(torch.nn.Module):
         return x
 
 
+def _import_attr(path: str) -> Optional[Callable]:
+    """The callable at an import path such as ``'pkg.module.Name'``, or None."""
+    import importlib
+    if not isinstance(path, str) or '.' not in path:
+        return None
+    module, _, name = path.rpartition('.')
+    try:
+        obj: Any = importlib.import_module(module)
+    except ImportError:
+        return None
+    for part in name.split('.'):
+        obj = getattr(obj, part, None)
+        if obj is None:
+            return None
+    return obj if callable(obj) else None
+
+
+def _importable_path(fn: Callable) -> Optional[str]:
+    """Import path of a module-level class or function, or None."""
+    module = getattr(fn, '__module__', None)
+    qualname = getattr(fn, '__qualname__', None)
+    if not module or not qualname or '<locals>' in qualname or module == '__main__':
+        return None
+    path = f'{module}.{qualname}'
+    return path if _import_attr(path) is fn else None
+
+
+def _recorded_init_args(module: torch.nn.Module) -> Optional[Dict[str, Any]]:
+    """JSON-compatible constructor arguments recorded by a HistoX module."""
+    from histox.nn._init_args import init_args_of
+    args = init_args_of(module)
+    if args is None:
+        return None
+    try:
+        json.dumps(args)
+    except (TypeError, ValueError):
+        return None
+    return dict(args)
+
+
+def _is_tile_encoder(model: Any) -> bool:
+    try:
+        from histox.nn import TileEncoder
+    except ImportError:
+        return False
+    return isinstance(model, TileEncoder)
+
+
 class ModelWrapper(torch.nn.Module):
     '''Wrapper for PyTorch modules to support multiple outcomes, clinical
     (patient-level) inputs, and additional hidden layers.'''
@@ -95,7 +143,10 @@ class ModelWrapper(torch.nn.Module):
                 self.has_aux = True
 
             # Get the last linear layer prior to the logits layer
-            if model.__class__.__name__ in ('Xception', 'NASNetALarge'):
+            if _is_tile_encoder(model):
+                # A TileEncoder returns (B, num_features) features.
+                num_ftrs = int(model.num_features)
+            elif model.__class__.__name__ in ('Xception', 'NASNetALarge'):
                 num_ftrs = self.model.last_linear.in_features
                 self.model.last_linear = torch.nn.Identity()
             elif model.__class__.__name__ in ('SqueezeNet'):
@@ -277,7 +328,6 @@ class ModelParams(_base._ModelParams):
             'CosineEmbedding': torch.nn.CosineEmbeddingLoss,
         }
         super().__init__(loss=loss, **kwargs)
-        assert self.model in self.ModelDict.keys() or self.model.startswith('timm_')
         assert self.optimizer in self.OptDict.keys()
         assert self.loss in self.AllLossDict
         if self.model == 'inception':
@@ -297,9 +347,66 @@ class ModelParams(_base._ModelParams):
     def get_loss(self) -> torch.nn.modules.loss._Loss:
         return self.AllLossDict[self.loss]()
 
+    # --- Custom models ----------------------------------------------------------
+
+    @property
+    def _custom_models(self) -> Dict[str, Callable]:
+        # Kept on the instance, not the class-level ModelDict, so custom models
+        # of one ModelParams do not leak into others and survive pickling
+        # into training processes.
+        return self.__dict__.setdefault('_custom_model_dict', {})
+
+    @property
+    def model_module(self) -> Optional[torch.nn.Module]:
+        """The model instance given as ``model``, if any."""
+        return self.__dict__.get('_model_module')
+
+    def _resolve_model(self, m: Union[str, Callable, Dict[str, Callable], torch.nn.Module]) -> str:
+        self.__dict__['_model_module'] = None
+        if isinstance(m, dict):
+            if len(m) != 1:
+                raise ValueError("A model dictionary must have one entry, {name: builder}.")
+            name, fn = next(iter(m.items()))
+            self._custom_models[str(name)] = fn
+            return str(name)
+        if isinstance(m, torch.nn.Module):
+            if not getattr(m, 'trainable', True):
+                raise ValueError(
+                    f"{m!r} runs its network without gradients, so it cannot be "
+                    "trained. Use the architecture name (e.g. model='resnet50') "
+                    "or a TileEncoder whose forward is differentiable.")
+            self.__dict__['_model_module'] = m
+            spec = getattr(m, '_histox_spec', None)
+            spec = spec() if callable(spec) else {}
+            if spec.get('builder') == 'extractor':
+                # An encoder made from a built-in extractor: rebuilt from the
+                # extractor's configuration, then given the trained weights.
+                self.model_kwargs = {'extractor': spec['extractor']}
+                return 'histox.nn._encoder._encoder_from_extractor_config'
+            if self.__dict__.get('model_kwargs') is None:
+                self.model_kwargs = _recorded_init_args(m)
+            cls = type(m)
+            return f'{cls.__module__}.{cls.__qualname__}'
+        if isinstance(m, str):
+            if (m in self.ModelDict or m.startswith('timm_') or m in self._custom_models
+               or _import_attr(m) is not None):
+                return m
+            raise ValueError(
+                f"Unknown model {m!r}. Use one of {sorted(self.ModelDict)}, a 'timm_' "
+                "model, a model class or function, its import path, or a "
+                "torch.nn.Module instance.")
+        if callable(m):
+            path = _importable_path(m)
+            name = path or getattr(m, '__name__', 'custom')
+            self._custom_models[name] = m
+            return name
+        raise ValueError(f"Unrecognized model {m!r}.")
+
     def get_model_loader(self, model: str) -> Callable:
         if model in self.ModelDict:
             return self.ModelDict[model]
+        elif model in self._custom_models:
+            return self._custom_models[model]
         elif model.startswith('timm_'):
 
             def loader(**kwargs):
@@ -311,8 +418,47 @@ class ModelParams(_base._ModelParams):
                 return timm.create_model(model[5:], **kwargs)
 
             return loader
+        elif _import_attr(model) is not None:
+            return _import_attr(model)
         else:
             raise ValueError(f"Model {model} not found.")
+
+    def _build_custom_base(self, pretrain: Optional[str]) -> torch.nn.Module:
+        """The base network for a model given as an instance, class, or function."""
+        import copy
+        if self.model_module is not None:
+            # Each build starts from the given module, which is not modified.
+            return copy.deepcopy(self.model_module)
+        fn = self.get_model_loader(self.model)
+        kwargs = dict(self.model_kwargs or {})
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        # Pass the tile size and pretraining only to builders that name them.
+        new_api = version.parse(torchvision.__version__) >= version.parse("0.13")
+        weights = 'DEFAULT' if pretrain == 'imagenet' else pretrain
+        optional = {'image_size': self.tile_px, 'pretrained': pretrain, 'weights': weights}
+        for key, value in optional.items():
+            if key not in kwargs and key in params:
+                if key in ('pretrained', 'weights') and value is None:
+                    continue
+                kwargs[key] = value
+        if (any(p.kind == p.VAR_KEYWORD for p in params.values())
+           and not ({'pretrained', 'weights'} & set(params))):
+            # Builders with **kwargs receive the pretraining as before.
+            kwargs.setdefault('weights' if new_api else 'pretrained',
+                              weights if new_api else pretrain)
+        try:
+            return fn(**kwargs)
+        except TypeError as e:
+            raise errors.ModelError(
+                f"Could not build model {self.model} with model_kwargs={self.model_kwargs}: "
+                f"{e}. Pass the constructor arguments as model_kwargs.") from e
+
+    @property
+    def _is_custom(self) -> bool:
+        return not (self.model in self.ModelDict or self.model.startswith('timm_'))
 
     def build_model(
         self,
@@ -341,7 +487,9 @@ class ModelParams(_base._ModelParams):
             _pretrained = None
 
         # Build base model
-        if self.model in ('xception', 'nasnet_large'):
+        if self._is_custom:
+            _model = self._build_custom_base(pretrain)
+        elif self.model in ('xception', 'nasnet_large'):
             _model = self.get_model_loader(self.model)(
                 num_classes=1000,
                 pretrained=pretrain

@@ -167,7 +167,9 @@ class _ExtractorEncoder(TileEncoder):
         process = getattr(self._extractor, '_process_output', None)
         if process is not None:
             out = process(out)
-        return _flatten_outputs(out)
+        # Some extractors move inputs to their own device; return features on
+        # the device of the input, as other modules do.
+        return _flatten_outputs(out).to(images.device)
 
     @property
     def card(self) -> "ModelCard":
@@ -178,6 +180,16 @@ class _ExtractorEncoder(TileEncoder):
             return self._extractor.dump_config()
         except NotImplementedError:
             return super().config()
+
+    @property
+    def trainable(self) -> bool:
+        """Whether gradients flow through the encoder.
+
+        False for extractors that run their network without gradients and
+        read layer activations, such as the ImageNet layer extractors
+        (``resnet50_imagenet``).
+        """
+        return isinstance(getattr(self._extractor, 'model', None), nn.Module)
 
     def _histox_spec(self) -> Dict[str, Any]:
         # histox.save() rebuilds the extractor from its configuration rather
@@ -193,3 +205,16 @@ class _ExtractorEncoder(TileEncoder):
 
     def __repr__(self) -> str:
         return f"TileEncoder.from_extractor({type(self._extractor).__name__})"
+
+
+def _encoder_from_extractor_config(extractor: Dict[str, Any]) -> TileEncoder:
+    """Rebuild a built-in extractor from its configuration, as a TileEncoder.
+
+    ``extractor`` is ``{'class': import path, 'kwargs': {...}}``, as written by
+    the extractor's ``dump_config()``. Used to rebuild fine-tuned encoders
+    from ``params.json`` (see :class:`histox.ModelParams`).
+    """
+    import importlib
+    module, _, name = extractor['class'].rpartition('.')
+    cls = getattr(importlib.import_module(module), name)
+    return TileEncoder.from_extractor(cls(**extractor.get('kwargs', {})))

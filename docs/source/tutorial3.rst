@@ -235,14 +235,14 @@ The process is very similar when using PyTorch. In this example, instead of defi
 
     pip3 install vit-pytorch
 
-Next, define a function which accepts any combination of the keyword arguments ``image_size`` and/or ``pretrained`` and returns an instanced model.
+Next, define a function that returns an instanced model. If it has an ``image_size``, ``pretrained``, or ``weights`` parameter, HistoX passes the tile size or the pretraining setting to it; other arguments can be given with ``model_kwargs``.
 
 .. code-block:: python
 
     import histox as hx
-    from vit_pytorch impport ViT
+    from vit_pytorch import ViT
 
-    def vit_model(image_shape, **kwargs):
+    def vit_model(image_size=299):
         model = ViT(
             image_size=image_size,
             patch_size=23,
@@ -262,9 +262,9 @@ Finally, set the ``model`` argument of a :class:`histox.ModelParams` object equa
 .. code-block:: python
 
     import histox as hx
-    from vit_pytorch impport ViT
+    from vit_pytorch import ViT
 
-    def vit_model(image_shape, **kwargs):
+    def vit_model(image_size=299):
         ...
 
     hp = ModelParams(
@@ -275,4 +275,4 @@ Finally, set the ``model`` argument of a :class:`histox.ModelParams` object equa
         ...
     )
 
-You can now train the model as described in :ref:`tutorial1`.
+You can now train the model as described in :ref:`tutorial1`. ``model`` can also be a model class, the import path of a class or function, or a ``torch.nn.Module`` instance to fine-tune; see :ref:`custom_loss`.

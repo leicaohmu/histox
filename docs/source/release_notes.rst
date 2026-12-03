@@ -70,9 +70,22 @@ New features
 - :class:`histox.workflows.MILMethod` accepts a model class or instance as
   ``model`` and a ``trainer`` key.
 
+- :class:`histox.ModelParams` (PyTorch) accepts a ``torch.nn.Module`` instance as
+  ``model``, such as a :class:`histox.nn.TileEncoder` or a built-in
+  extractor's ``encoder``, to fine-tune it with :meth:`histox.Project.train`; a
+  model class or function, or its import path; and ``model_kwargs`` for
+  building it. ``params.json`` records how to rebuild the model, so
+  :func:`histox.model.torch.load` and :meth:`histox.Project.evaluate` work with
+  custom models. :class:`histox.workflows.TileClassifierMethod` accepts the
+  same ``model`` values.
+
 Changes in behavior
 *******************
 
+- Custom models given to :class:`histox.ModelParams` (PyTorch) are kept on the
+  object instead of being added to the class-level ``ModelParams.ModelDict``,
+  and are recorded in ``params.json`` by import path instead of as
+  ``'custom'``.
 - ``mil_params.json`` records custom model classes by import path (such as
   ``histox.models._abmil.ABMIL``) instead of the class name, so they can be
   rebuilt; :func:`histox.mil.mil_config` accepts such paths.

@@ -322,7 +322,33 @@ See the API documentation for available customization via keyword arguments.
 Customizing model or loss
 *************************
 
-HistoX supports dozens of model architectures, but you can also train with a custom architecture, as demonstrated in :ref:`tutorial3`.
+HistoX supports dozens of model architectures, but you can also train with a custom architecture, as demonstrated in :ref:`tutorial3`. With the PyTorch backend, ``model`` accepts:
+
+- a model class or function, built with ``model_kwargs`` (plus ``pretrained``, ``weights``, or ``image_size`` if it takes them);
+- the import path of one, such as ``'mypackage.nets.MyNet'``;
+- a ``torch.nn.Module`` instance, such as a :class:`histox.nn.TileEncoder` or the encoder of a built-in feature extractor, to fine-tune it. Each model built (for example, each cross-validation fold) starts from a copy of it, so the instance itself is not modified. Encoders of the ImageNet layer extractors (such as ``resnet50_imagenet``) read layer activations without gradients and cannot be trained this way; use the architecture name (``model='resnet50'``) instead.
+
+.. code-block:: python
+
+    import torch, torchvision
+
+    class ResNet50Encoder(hx.nn.TileEncoder):
+        num_features = 2048
+
+        def __init__(self, weights='DEFAULT'):
+            super().__init__()
+            self.net = torchvision.models.resnet50(weights=weights)
+            self.net.fc = torch.nn.Identity()
+
+        def forward(self, images):
+            return self.net(images)
+
+    hp = hx.ModelParams(tile_px=224, tile_um=112, model=ResNet50Encoder(), epochs=3)
+    P.train('subtype', params=hp)
+
+The classification head (and any hidden layers) is added after the network, as for built-in architectures: a :class:`~histox.nn.TileEncoder` provides ``num_features``; other networks are inspected for their final layer (``fc``, ``classifier``, ...). Images reach the network as the trainer prepares them (standardized, unless a ``transform`` is given to the trainer); a ``TileEncoder``'s own ``transform`` is not applied.
+
+``params.json`` records the model by import path, with ``model_kwargs``. For a ``TileEncoder`` subclass the arguments it was created with are recorded automatically, and an encoder of a built-in extractor is recorded by the extractor's configuration, so :func:`histox.model.torch.load` and :meth:`histox.Project.evaluate` rebuild the trained model. Custom models are kept on the ``ModelParams`` object, not in the class-level ``ModelParams.ModelDict``.
 
 Similarly, you can also train with a custom loss function by supplying a dictionary to the ``loss`` argument in ``ModelParams``, with the keys ``type`` (which must be either ``'classification'``, ``'regression'``, or ``'survival'``) and ``fn`` (a callable loss function).
 

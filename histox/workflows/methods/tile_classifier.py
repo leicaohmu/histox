@@ -37,7 +37,9 @@ class TileClassifierMethod(Method):
       holds the TFRecords and receives the models. Required.
     * ``params``: a :class:`histox.ModelParams`. Alternatively, give its
       keyword arguments directly (``tile_px``, ``tile_um``, ``model``,
-      ``epochs``, ``batch_size``, ...). ``loss`` defaults to
+      ``epochs``, ``batch_size``, ...). ``model`` may be an architecture
+      name, a model class, or a ``torch.nn.Module`` instance such as a
+      :class:`histox.nn.TileEncoder` (see :class:`histox.ModelParams`). ``loss`` defaults to
       ``'CrossEntropy'`` for classification and ``'MSE'`` for regression.
 
     The experiment's ``cohort`` should be a :class:`histox.Dataset`; a
@@ -67,6 +69,20 @@ class TileClassifierMethod(Method):
         if 'loss' not in kwargs and task is not None and task.name in _LOSS_FOR_TASK:
             kwargs['loss'] = _LOSS_FOR_TASK[task.name]
         return hx.ModelParams(**kwargs)
+
+    def public_config(self) -> Dict[str, Any]:
+        """Configuration for experiment metadata; objects are given by name."""
+        config = dict(self.config)
+        project = config.get('project')
+        if project is not None and not isinstance(project, str):
+            config['project'] = getattr(project, 'root', str(project))
+        if config.get('params') is not None and not isinstance(config['params'], dict):
+            config['params'] = config['params'].to_dict()
+        model = config.get('model')
+        if model is not None and not isinstance(model, str):
+            cls = model if isinstance(model, type) else type(model)
+            config['model'] = f'{cls.__module__}.{cls.__qualname__}'
+        return config
 
     def build_model(self, data_spec: DataSpec):
         """Build an untrained model; the number of classes is needed."""
