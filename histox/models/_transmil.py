@@ -73,5 +73,7 @@ class TransMIL(Aggregator):
         for name in ('pos_layer', '_fc1', 'layer1', 'layer2', 'norm', '_fc2'):
             setattr(new, name, getattr(model, name))
         new.cls_token = model.cls_token
+        new.__dict__['_histox_init_args'] = dict(
+            in_features=model._fc1[0].in_features, num_classes=model._fc2.out_features)
         new.train(model.training)
         return new

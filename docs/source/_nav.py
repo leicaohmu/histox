@@ -195,6 +195,7 @@ NAV = [
                 ('registry', 'histox.registry'),
                 ('model', 'histox.model'),
                 ('model_card', 'Model cards'),
+                ('serialization', 'Saving and loading models'),
                 ('nn', 'histox.nn'),
                 ('features_api', 'histox.features'),
                 ('models', 'histox.models'),

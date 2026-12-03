@@ -116,5 +116,26 @@ class ABMIL(Aggregator):
         new.head = model.head
         new.attention_gate = getattr(model, 'attention_gate', 0)
         new.temperature = getattr(model, 'temperature', 1.0)
+        new.__dict__['_histox_init_args'] = _legacy_init_args(new)
         new.train(model.training)
         return new
+
+
+def _legacy_init_args(model: ABMIL) -> Optional[dict]:
+    """Constructor arguments of a converted model with the default layout.
+
+    None if the networks were customized, so the model cannot be rebuilt
+    from arguments alone.
+    """
+    try:
+        first = model.encoder[0]
+        last = model.head[3]
+        args = dict(in_features=first.in_features, num_classes=last.out_features,
+                    z_dim=first.out_features, dropout_p=float(model.head[2].p),
+                    attention_gate=model.attention_gate, temperature=model.temperature)
+        rebuilt = ABMIL(**args)
+    except Exception:
+        return None
+    same = {k: tuple(v.shape) for k, v in rebuilt.state_dict().items()} == \
+        {k: tuple(v.shape) for k, v in model.state_dict().items()}
+    return args if same else None

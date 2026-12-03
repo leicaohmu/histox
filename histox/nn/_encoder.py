@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Sequence
 import torch
 from torch import nn
 
+from ._init_args import RecordsInitArgs
+
 if TYPE_CHECKING:
     from histox.model._card import ModelCard
 
@@ -36,7 +38,7 @@ def tile_transform(
     return transforms.Compose(steps)
 
 
-class TileEncoder(nn.Module):
+class TileEncoder(RecordsInitArgs, nn.Module):
     """Base class for models that turn tile images into feature vectors.
 
     Subclasses implement :meth:`forward` on preprocessed images and set:
@@ -176,6 +178,18 @@ class _ExtractorEncoder(TileEncoder):
             return self._extractor.dump_config()
         except NotImplementedError:
             return super().config()
+
+    def _histox_spec(self) -> Dict[str, Any]:
+        # histox.save() rebuilds the extractor from its configuration rather
+        # than from constructor arguments.
+        try:
+            config = self._extractor.dump_config()
+        except NotImplementedError:
+            return {'builder': 'init'}
+        if not isinstance(config, dict) or 'class' not in config:
+            return {'builder': 'init'}
+        return {'builder': 'extractor',
+                'extractor': {'class': config['class'], 'kwargs': config.get('kwargs', {})}}
 
     def __repr__(self) -> str:
         return f"TileEncoder.from_extractor({type(self._extractor).__name__})"

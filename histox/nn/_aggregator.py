@@ -6,6 +6,8 @@ from typing import Optional
 import torch
 from torch import nn
 
+from ._init_args import RecordsInitArgs
+
 __all__ = ['Aggregator', 'AggregatorOutput', 'lens_to_mask', 'masked_softmax']
 
 
@@ -29,7 +31,7 @@ class AggregatorOutput:
     embedding: Optional[torch.Tensor] = None
 
 
-class Aggregator(nn.Module):
+class Aggregator(RecordsInitArgs, nn.Module):
     """Base class for slide-level models that pool a bag of tile features.
 
     Subclasses implement :meth:`forward`. Inputs come in the format of
@@ -38,6 +40,8 @@ class Aggregator(nn.Module):
 
     Any subclass works with HistoX inference, evaluation, and attention
     heatmaps through :class:`histox.mil.SlideAggregator`, without registration.
+    The arguments a subclass is constructed with are recorded, so
+    :func:`histox.save` and :func:`histox.load` can rebuild it.
 
     Class attributes:
         provides_attention (bool): Whether :meth:`forward` returns per-tile

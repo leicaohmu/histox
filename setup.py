@@ -85,6 +85,7 @@ setuptools.setup(
             'pytorch-lightning',
             'timm',
             'segmentation-models-pytorch',
+            'safetensors>=0.4',  # histox.save / histox.load
         ],
         # Bayesian hyperparameter search (Project.smac_search). SMAC 1.x
         # builds pyrfr from source on Python 3.11+, which requires SWIG.
