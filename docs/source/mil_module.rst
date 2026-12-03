@@ -9,6 +9,7 @@ This submodule contains tools for multiple-instance learning (MIL) model trainin
 
 **Training:**
     - :func:`train_mil()`: Train an MIL model, using an MIL configuration, Datasets, and a directory of bags.
+    - :class:`TorchTrainerConfig`: Configuration for the plain PyTorch MIL trainer (``mil_config(..., trainer='torch')``).
     - :func:`build_fastai_learner()`: Build and return the FastAI Learner, but do not execute training. Useful for customizing training.
     - :func:`build_multimodal_learner()`: Build and return a FastAI Learner designed for multi-modal/multi-magnification input.
 
@@ -74,6 +75,15 @@ TrainerConfig
 .. autofunction:: mil.TrainerConfig.build_val_dataloader
 .. autofunction:: mil.TrainerConfig.inspect_batch
 .. autofunction:: mil.TrainerConfig.run_metrics
+
+TorchTrainerConfig
+******************
+
+.. autoclass:: TorchTrainerConfig
+
+.. autoclass:: TrainResult
+
+.. autofunction:: histox.mil.train._torch.fit
 
 MILModelConfig
 **************

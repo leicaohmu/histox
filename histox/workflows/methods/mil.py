@@ -20,8 +20,12 @@ class MILMethod(Method):
 
     Configuration keys (``method_config``):
 
-    * ``model``: MIL model name or callable, e.g. ``'attention_mil'`` or
-      ``'transmil'``. Defaults to ``'attention_mil'``.
+    * ``model``: a registered MIL model name (``'attention_mil'``,
+      ``'transmil'``), a model class built as ``model(n_feats, n_out)``, or
+      a model instance, such as a :class:`histox.nn.Aggregator`, which is
+      trained as given. Defaults to ``'attention_mil'``.
+    * ``trainer``: ``'fastai'`` (default) or ``'torch'``; see
+      :func:`histox.mil.mil_config`.
     * ``bags``: directory of feature bags (see :class:`histox.Bag`).
     * ``n_feats`` and ``n_out``: needed only for :meth:`build_model` before
       training; ``fit`` infers them from the data.
@@ -50,8 +54,24 @@ class MILMethod(Method):
             kwargs['loss'] = _LOSS_FOR_TASK[task.name]
         return mil_config(self.config.get('model', 'attention_mil'), **kwargs)
 
+    def public_config(self) -> Dict[str, Any]:
+        """Configuration for experiment metadata; a model class or instance
+        is given by its import path."""
+        config = dict(self.config)
+        model = config.get('model')
+        if model is not None and not isinstance(model, str):
+            cls = model if isinstance(model, type) else type(model)
+            config['model'] = f'{cls.__module__}.{cls.__qualname__}'
+        return config
+
     def build_model(self, data_spec: DataSpec):
-        """Build an untrained model (requires ``n_feats`` and ``n_out``)."""
+        """Build an untrained model (requires ``n_feats`` and ``n_out``).
+
+        A model instance given as ``model`` is returned as is.
+        """
+        import torch
+        if isinstance(self.config.get('model'), torch.nn.Module):
+            return self.config['model']
         if 'n_feats' not in self.config or 'n_out' not in self.config:
             raise ValueError(
                 "MIL model size is inferred from the data during fit(); to build "
@@ -123,6 +143,7 @@ class MILMethod(Method):
         learner = train_mil(config, train_ds, val_ds, outcomes=self._outcome(experiment),
                             bags=self._bags(bags),
                             outdir=self._outdir(experiment, outdir, 'mil'), **train_kwargs)
+        # A fastai Learner, or a TrainResult from the PyTorch trainer.
         model_dir = str(learner.path)
         self._model_dir = model_dir
         experiment._model = learner.model

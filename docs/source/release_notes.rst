@@ -59,9 +59,23 @@ New features
   models saved by the existing trainers. ``safetensors`` is now part of the
   ``torch`` extra. See :doc:`serialization`.
 
+- :func:`histox.mil.train_mil` trains :class:`histox.nn.Aggregator` models,
+  given as a class or an instance to :func:`histox.mil.mil_config`, with the
+  fastai trainer. The trained model is also saved with :func:`histox.save`, so
+  :func:`histox.mil.eval_mil` and :func:`histox.load` rebuild it. Training and
+  evaluation export the attention of Aggregators that provide it.
+- A plain PyTorch MIL trainer, ``mil_config(..., trainer='torch')``
+  (:class:`histox.mil.TorchTrainerConfig`), for training without fastai. It is
+  used automatically when fastai is not installed.
+- :class:`histox.workflows.MILMethod` accepts a model class or instance as
+  ``model`` and a ``trainer`` key.
+
 Changes in behavior
 *******************
 
+- ``mil_params.json`` records custom model classes by import path (such as
+  ``histox.models._abmil.ABMIL``) instead of the class name, so they can be
+  rebuilt; :func:`histox.mil.mil_config` accepts such paths.
 - ``BaseFeatureExtractor``'s ``backend`` argument defaults to ``'torch'``.
   Passing ``'tensorflow'`` emits :class:`histox.HistoXDeprecationWarning`.
 

@@ -16,23 +16,56 @@ if TYPE_CHECKING:
 
 # -----------------------------------------------------------------------------
 
-def mil_config(model: Union[str, Callable], trainer: str = 'fastai', **kwargs):
+def mil_config(model: Union[str, Callable, nn.Module], trainer: str = 'fastai', **kwargs):
     """Create a multiple-instance learning (MIL) training configuration.
 
-    All models by default are trained with the FastAI trainer. Additional
-    trainers and additional models can be installed with ``histox-extras``.
+    Models are trained with the fastai trainer by default. ``trainer='torch'``
+    selects a plain PyTorch trainer that does not need fastai; it is also used
+    when fastai is not installed. Additional trainers and models can be
+    installed with extension packages.
 
     Args:
-        model (str, Callable): Either the name of a model, or a custom torch
-            module. Valid model names include ``"attention_mil"``,
-            ``"transmil"``, and ``"bistro.transformer"``.
-        trainer (str): Type of MIL trainer to use. Only 'fastai' is available,
-            unless additional trainers are installed.
+        model (str, type, or torch.nn.Module): A registered model name, such
+            as ``"attention_mil"`` or ``"transmil"``; a model class, built as
+            ``model(n_in, n_out)``, such as :class:`histox.models.ABMIL` or
+            any :class:`histox.nn.Aggregator` subclass; or a model instance,
+            which is trained as given. A class may also be given by its
+            import path (``"histox.models.ABMIL"``).
+        trainer (str): ``'fastai'`` (default) or ``'torch'``, or the name of
+            a trainer from an extension package.
         **kwargs: All additional keyword arguments are passed to
             :class:`histox.mil.TrainerConfig`
 
     """
+    if trainer == 'fastai':
+        import importlib.util
+        if importlib.util.find_spec('fastai') is None:
+            log.warning("fastai is not installed; using the PyTorch MIL trainer "
+                        "(trainer='torch').")
+            trainer = 'torch'
     return get_trainer(trainer)(model=model, **kwargs)
+
+
+def _class_path(obj: Any) -> str:
+    cls = obj if isinstance(obj, type) else type(obj)
+    return f'{cls.__module__}.{cls.__qualname__}'
+
+
+def _import_model_class(path: str) -> Optional[type]:
+    """The class at an import path such as ``'histox.models.ABMIL'``, or None."""
+    import importlib
+    module, _, name = path.rpartition('.')
+    if not module:
+        return None
+    try:
+        obj: Any = importlib.import_module(module)
+    except ImportError:
+        return None
+    for part in name.split('.'):
+        obj = getattr(obj, part, None)
+        if obj is None:
+            return None
+    return obj if isinstance(obj, type) else None
 
 # -----------------------------------------------------------------------------
 
@@ -101,8 +134,14 @@ class TrainerConfig:
         self.drop_last = drop_last
         self.save_monitor = save_monitor
         self.weighted_loss = weighted_loss
-        if isinstance(model, str):
+        model_cls = None
+        if isinstance(model, str) and not hx.mil.is_model(model) and '.' in model:
+            model_cls = _import_model_class(model)
+        if isinstance(model, str) and model_cls is None:
             self.model_config = build_model_config(model, **kwargs)
+        elif model_cls is not None:
+            from histox.mil import MILModelConfig
+            self.model_config = MILModelConfig(model_cls, **kwargs)
         else:
             hx.log.info("Attempting to load custom model class for MIL training.")
             from histox.mil import MILModelConfig
@@ -196,17 +235,13 @@ class TrainerConfig:
             str: Output directory.
 
         """
-        log.info("Training FastAI MIL model with config:")
+        log.info(f"Training MIL model ({self.tag} trainer) with config:")
         log.info(f"{str(self)}")
         # Set up experiment label
         if exp_label is None:
             try:
-                if isinstance(self.model_config.model, str):
-                    model_name = self.model_config.model
-                else:
-                    model_name = self.model_config.model.__name__
                 exp_label = '{}-{}'.format(
-                    model_name,
+                    self.model_config.model_name,
                     "-".join(outcomes if isinstance(outcomes, list) else [outcomes])
                 )
             except Exception:
@@ -350,8 +385,6 @@ class TrainerConfig:
                 separately. Defaults to None.
 
         """
-        from histox.mil.train import _train_mil, _train_multimodal_mil
-
         # Prepare output directory
         outdir = self.prepare_training(outcomes, exp_label, outdir)
 
@@ -362,11 +395,7 @@ class TrainerConfig:
             )
             val_dataset = train_dataset
 
-        # Check if multimodal training
-        if self.is_multimodal:
-            train_fn = _train_multimodal_mil
-        else:
-            train_fn = _train_mil
+        train_fn = self._train_fn()
 
         # Execute training
         return train_fn(
@@ -378,6 +407,11 @@ class TrainerConfig:
             outdir=outdir,
             **kwargs
         )
+
+    def _train_fn(self) -> Callable:
+        """The function that runs training for this trainer."""
+        from histox.mil.train import _train_mil, _train_multimodal_mil
+        return _train_multimodal_mil if self.is_multimodal else _train_mil
 
     def eval(
         self,
@@ -639,8 +673,11 @@ class MILModelConfig:
         self._apply_softmax = apply_softmax
         self.model_kwargs = model_kwargs
         self.loss = loss
-        if use_lens is None and (hasattr(self.model_fn, 'use_lens')
-                                 and self.model_fn.use_lens):
+        if self.is_aggregator:
+            # Trainers pass bag lengths; they are converted to a mask.
+            self.use_lens = True
+        elif use_lens is None and (hasattr(self.model_fn, 'use_lens')
+                                   and self.model_fn.use_lens):
             self.use_lens = True
         elif use_lens is None:
             self.use_lens = False
@@ -663,9 +700,28 @@ class MILModelConfig:
     @property
     def model_fn(self):
         """MIL model architecture (class/module)."""
+        if isinstance(self.model, nn.Module):
+            return type(self.model)
         if not isinstance(self.model, str):
             return self.model
         return hx.mil.get_model(self.model)
+
+    @property
+    def model_name(self) -> str:
+        """Short model name: the registered name, or the class name."""
+        if isinstance(self.model, str):
+            return self.model.rpartition('.')[-1] if not hx.mil.is_model(self.model) else self.model
+        return self.model_fn.__name__
+
+    @property
+    def is_aggregator(self) -> bool:
+        """Whether the model is a :class:`histox.nn.Aggregator`."""
+        try:
+            from histox.nn import Aggregator
+        except ImportError:
+            return False
+        fn = self.model_fn
+        return isinstance(fn, type) and issubclass(fn, Aggregator)
 
     @property
     def loss_fn(self):
@@ -712,7 +768,8 @@ class MILModelConfig:
                     'is_multimodal'
                 ) and not k.startswith('_')}
         if not isinstance(d['model'], str):
-            d['model'] = d['model'].__name__
+            # The import path, so the configuration can be rebuilt from JSON.
+            d['model'] = _class_path(d['model'])
         return d
 
     def _verify_eval_params(self, **kwargs):
@@ -771,6 +828,10 @@ class MILModelConfig:
             torch.nn.Module: PyTorch model.
 
         """
+        if isinstance(self.model, nn.Module):
+            # A model instance is trained as given.
+            log.info(f"Using model instance {self.rich_name} (n_in={n_in}, n_out={n_out})")
+            return self.model
         log.info(f"Building model {self.rich_name} (n_in={n_in}, n_out={n_out})")
         return self.model_fn(n_in, n_out, **kwargs)
 
